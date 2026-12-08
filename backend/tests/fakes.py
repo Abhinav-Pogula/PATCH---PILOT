@@ -28,7 +28,7 @@ class FakeLLM:
         self.seen.append(messages)
         return self.tool_turns.pop(0) if self.tool_turns else AIMessage(content="done")
 
-    def with_structured_output(self, _model: type) -> "_Structured":
+    def with_structured_output(self, _model: type, include_raw: bool = False) -> "_Structured":
         return _Structured(self)
 
 
