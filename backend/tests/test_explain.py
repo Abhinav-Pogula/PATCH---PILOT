@@ -152,3 +152,11 @@ def test_start_needs_a_source() -> None:
     from app.main import app
 
     assert TestClient(app).post("/api/chat/start", json={}).status_code == 422
+
+
+def test_chat_rejects_unbundled_local_folder(tmp_path: Path) -> None:
+    from app.main import app
+
+    (tmp_path / "ISSUE.md").write_text("Sample issue", encoding="utf-8")
+    response = TestClient(app).post("/api/chat/start", json={"local_path": str(tmp_path)})
+    assert response.status_code == 400

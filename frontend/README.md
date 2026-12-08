@@ -1,16 +1,18 @@
-# React + Vite
+﻿# PatchPilot frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Run these commands from this directory.
 
-Currently, two official plugins are available:
+```sh
+npm ci
+npm run dev
+```
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Open the local URL printed by Vite. Submit a public GitHub repository URL or an owner/repository pair. The overview, developer workspace, chat review, and architecture pages share the selected repository through the URL, so each page supports bookmarks and refresh.
 
-## React Compiler
+The landing page lives in `index.html`. Its crowd and paper-plane animation live in `src/hero.js` and `src/App.css`. The four repository views use `src/App.jsx`. GitHub requests live in `src/api.js`. This directory contains the build inputs, illustrations, and fonts and can be handed off on its own.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Chat review opens at `review.html?repo=OWNER/REPO&issue=NUMBER`. It displays the GitHub discussion and keeps a review draft in the current tab. The remaining integration work is listed in [the backend handoff](MD/lacking%20back.md).
 
-## Expanding the Oxlint configuration
+Run `npm run lint` and `npm run build` to check the frontend. Run `npm run preview` to serve the production files from `dist`.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+The browser reads public GitHub data directly. Repository views require network access and are subject to GitHub's anonymous request limit. Successful responses are reused within the current tab for one minute. Workspace discussions, workflow runs, and pull requests link to GitHub for external actions.
