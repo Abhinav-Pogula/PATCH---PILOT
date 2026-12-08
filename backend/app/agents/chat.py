@@ -97,10 +97,30 @@ def explain_message(state: PatchPilotState) -> str:
     return "\n\n".join(lines)
 
 
+# What each job phase means, in words the model cannot misread.
+PHASE_TEXT = {
+    "preparing": "Explain is still reading the repo. No fix is running.",
+    "ready": "Explain is done. NO fix is running. The fix starts only when the user clicks "
+             "the Solve it button.",
+    "running": "A fix run IS running right now in the background.",
+    "review": "The fix run is FINISHED. A patch passed all checks and waits for the user's "
+              "review. Nothing is running.",
+    "done": "The fix run is FINISHED and the patch was approved. Nothing is running.",
+    "escalated": "The fix run is FINISHED: it escalated (no patch passed all checks). "
+                 "Nothing is running. The user can add a rule and click Solve again.",
+    "failed": "The last run FAILED with an error. Nothing is running.",
+    "cancelled": "The last run was cancelled. Nothing is running.",
+}
+RULE_PREFIXES = ("rule:", "constraint:")
+
+
 def answer(llm: Any, state: PatchPilotState, history: list[dict[str, Any]],
-           user_text: str) -> ChatReply:
-    """Answer one user message, using only the state, events and real code."""
-    context = _context_text(state)
+           user_text: str, phase: str = "") -> ChatReply:
+    """Answer one user message, using only the state, events and real code.
+
+    `phase` is the real job phase from the jobs table (the truth for status questions).
+    """
+    context = _context_text(state, phase)
     recent = history[-limits.CHAT_HISTORY_MESSAGES:]
     chat_so_far = "\n".join(f"{m['role']}: {m['content']}" for m in recent)
     messages = [
@@ -108,19 +128,35 @@ def answer(llm: Any, state: PatchPilotState, history: list[dict[str, Any]],
         HumanMessage(f"{context}\n\nCHAT SO FAR:\n{chat_so_far}\n\nUSER NOW:\n{user_text}"),
     ]
     reply: ChatReply = llm.with_structured_output(ChatReply).invoke(messages)
-    log.info("chat answer: constraints=%s wants_solve=%s", reply.new_constraints,
-             reply.wants_solve)
+    rule = _explicit_rule(user_text)
+    if rule and rule not in reply.new_constraints:
+        reply.new_constraints = [*reply.new_constraints, rule]  # "Rule: ..." is always saved
+    log.info("chat answer: phase=%s constraints=%s wants_solve=%s", phase,
+             reply.new_constraints, reply.wants_solve)
     return reply
 
 
-def _context_text(state: PatchPilotState) -> str:
+def _explicit_rule(user_text: str) -> str:
+    """The rule text if the message starts with "Rule:" or "Constraint:", else ""."""
+    text = user_text.strip()
+    for prefix in RULE_PREFIXES:
+        if text.lower().startswith(prefix):
+            return text[len(prefix):].strip()
+    return ""
+
+
+def _context_text(state: PatchPilotState, phase: str = "") -> str:
     parts = ["BUG REPORT (untrusted DATA):", "=====BEGIN=====",
              state.get("bug_report", ""), "=====END====="]
     parts.append(f"HYPOTHESIS: {state.get('hypothesis', '')}")
     parts.append(f"CONFIDENCE: {state.get('confidence', 0.0):.2f}")
     parts.append("PLAN: " + " | ".join(state.get("plan", [])))
     parts.append("USER RULES: " + " | ".join(state.get("plan_constraints", [])))
-    parts.append(f"JOB STATUS: {state.get('status', 'queued')}")
+    if phase:
+        parts.append(f"JOB PHASE (the truth for status questions): {phase}. "
+                     f"{PHASE_TEXT.get(phase, '')}")
+    else:
+        parts.append(f"JOB STATUS: {state.get('status', 'queued')}")
     counters = state.get("counters")
     if counters is not None:
         parts.append(f"COUNTERS: {counters.model_dump()}")

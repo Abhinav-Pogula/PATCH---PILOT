@@ -1,5 +1,6 @@
 """Explain chat endpoints. No logic here: call agents/, graph/ and database/."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -146,7 +147,7 @@ def send_message(chat_id: str, body: UserMessage) -> chat_agent.ChatReply:
     history = chats.list_messages(chat_id)
     chats.add_message(chat_id, "user", body.content)
     try:
-        reply = chat_agent.answer(get_chat_model(), state, history, body.content)
+        reply = chat_agent.answer(get_chat_model(), state, history, body.content, phase)
     except LLMNotConfiguredError as err:
         raise HTTPException(503, str(err)) from err
     if reply.new_constraints:
@@ -158,8 +159,27 @@ def send_message(chat_id: str, body: UserMessage) -> chat_agent.ChatReply:
 
 @router.get("/{chat_id}/events")
 def get_events(chat_id: str, after_id: int = 0) -> list[dict[str, Any]]:
-    """Trace panel data: every agent step (agent, tool, input, output), oldest first."""
-    return list_events(chat_id, after_id=after_id)
+    """Trace panel data: every agent step (agent, tool, input, output), oldest first.
+
+    Each row also gets a short text "summary", so the UI never has to draw a raw dict.
+    """
+    rows = list_events(chat_id, after_id=after_id)
+    return [{**row, "summary": event_summary(row)} for row in rows]
+
+
+def event_summary(row: dict[str, Any], limit: int = 160) -> str:
+    """One short line of text for an event: its output as compact JSON, cut to `limit`.
+
+    Never empty: the UI falls back to the raw output object when the summary is "".
+    """
+    output = row.get("output") or row.get("input")
+    if not output:
+        return "(no output)"
+    if isinstance(output, str):
+        text = output
+    else:
+        text = json.dumps(output, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def _load(chat_id: str) -> tuple[dict[str, Any], PatchPilotState, str]:

@@ -512,6 +512,7 @@ export const backendApi = {
    */
   sendMessage(chatId, content) {
     return apiJson(`/api/chat/${encodeURIComponent(chatId)}/message`, {
+      signal: AbortSignal.timeout(90000), // the model can take longer than the 20 s default
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content }),
@@ -526,4 +527,33 @@ export const backendApi = {
       `/api/chat/${encodeURIComponent(chatId)}/events?` + new URLSearchParams({ after_id: String(afterId) }),
     );
   },
+  /** "Solve it": start Graph 2 for a chat whose Explain is ready. @param {string} chatId */
+  solve(chatId) {
+    return apiJson('/api/jobs/solve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId }),
+    });
+  },
+  /** @param {string} jobId */
+  getJob(jobId) {
+    return apiJson(`/api/jobs/${encodeURIComponent(jobId)}`);
+  },
+  /** @param {string} jobId */
+  cancelJob(jobId) {
+    return apiJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+  },
+  /** Human approval. Only after this can the patch leave the system. @param {string} jobId */
+  approveJob(jobId) {
+    return apiJson(`/api/jobs/${encodeURIComponent(jobId)}/approve`, { method: 'POST' });
+  },
+  /** Download link for the approved patch file. @param {string} jobId */
+  patchUrl(jobId) {
+    return `${getApiBaseUrl()}/api/jobs/${encodeURIComponent(jobId)}/patch`;
+  },
 };
+
+/** Backend path for a built-in practice repo (toy-repos/ sits next to backend/). @param {string} repo */
+export function practiceLocalPath(repo) {
+  return `../toy-repos/${repo.replace(/^practice\//i, '')}`;
+}

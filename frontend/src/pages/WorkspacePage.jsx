@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { backendApi, isPracticeRepo, loadDirectoryOrFile } from '../api.js';
+import { backendApi, practiceLocalPath, isPracticeRepo, loadDirectoryOrFile } from '../api.js';
 import ArchMeshSvg from '../components/ArchMeshSvg.jsx';
 import ChatThread from '../components/ChatThread.jsx';
 import MarkdownText from '../components/MarkdownText.jsx';
@@ -202,6 +202,11 @@ export default function WorkspacePage({
 
   function triggerSolvePipeline() {
     if (pipelineRunning) return;
+    if (backendApi.isConfigured()) {
+      // The real pipeline lives on the issue Review page: Explain first, then Solve it there.
+      window.location.href = pageHref('review', repo, String(selectedIssue?.number || initialIssueNumber || ''));
+      return;
+    }
     setPipelineRunning(true);
     setRtab('agents');
     if (!inspectorOpen) onToggleInspector?.(true);
@@ -252,7 +257,7 @@ export default function WorkspacePage({
         if (!cid) {
           const started = await backendApi.startChat(
             isPracticeRepo(repo)
-              ? { localPath: `toy-repos/${repo.replace('practice/', '')}` }
+              ? { localPath: practiceLocalPath(repo) }
               : { repoUrl: bundle.url, issueNumber: selectedIssue?.number || 1 },
           );
           cid = String(started.chat_id);

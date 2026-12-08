@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { backendApi, isPracticeRepo, loadIssueDetail } from '../api.js';
+import { backendApi, practiceLocalPath, isPracticeRepo, loadIssueDetail } from '../api.js';
 import ChatThread from '../components/ChatThread.jsx';
 import MarkdownText from '../components/MarkdownText.jsx';
+import SolvePanel from '../components/SolvePanel.jsx';
 import { pageHref } from '../navigation.js';
 
 /**
@@ -127,12 +128,8 @@ export default function ReviewPage({ repo, bundle, initialIssueNumber = '', onSe
     };
 
     refresh();
-    if (chatState.status !== 'preparing') {
-      return () => {
-        active = false;
-      };
-    }
-    const timer = setInterval(refresh, 1300);
+    // Keep polling so live Solve progress lines appear in the chat (faster while preparing).
+    const timer = setInterval(refresh, chatState.status === 'preparing' ? 1300 : 3000);
     return () => {
       active = false;
       clearInterval(timer);
@@ -173,7 +170,7 @@ export default function ReviewPage({ repo, bundle, initialIssueNumber = '', onSe
       try {
         const started = await backendApi.startChat(
           isPracticeRepo(repo)
-            ? { localPath: `toy-repos/${repo.replace('practice/', '')}` }
+            ? { localPath: practiceLocalPath(repo) }
             : { repoUrl: bundle.url, issueNumber: activeNumber },
         );
         const view = await backendApi.getChat(started.chat_id);
@@ -295,7 +292,7 @@ export default function ReviewPage({ repo, bundle, initialIssueNumber = '', onSe
   });
 
   return (
-    <main className="flex-1 min-h-0 lg:h-full w-full p-md lg:px-lg lg:py-md flex flex-col lg:overflow-hidden">
+    <main className="flex-1 min-h-0 lg:h-full w-full p-md lg:px-lg lg:py-md flex flex-col lg:overflow-y-auto">
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-md items-stretch">
         {/* Left: Issue Selector + Draft Notes */}
         <div className="lg:col-span-4 min-h-0 flex flex-col gap-md">
@@ -464,8 +461,10 @@ export default function ReviewPage({ repo, bundle, initialIssueNumber = '', onSe
             )}
           </section>
 
+          <SolvePanel chatId={chatState.chatId || null} explainStatus={chatState.status || ''} />
+
           {/* AI Hypothesis, Plan & Interactive Review Chat */}
-          <section className="pp-bento-card flex-1 min-h-0 rounded-2xl border p-md flex flex-col gap-sm">
+          <section className="pp-bento-card flex-1 min-h-[640px] rounded-2xl border p-md flex flex-col gap-sm">
             <div className="flex flex-wrap items-center justify-between gap-sm shrink-0">
               <div className="flex items-baseline gap-sm flex-wrap">
                 <span className="font-mono text-mono-xs text-sky-400 uppercase">Explain &amp; Review</span>

@@ -47,8 +47,12 @@ def test_solve_runs_to_review_and_posts_message(fake_db: FakeDB, tmp_path: Path)
     finish(job_id)
     job = jobs.get_job(job_id)
     assert job is not None and job["status"] == "review"
-    last = chats.list_messages(chat_id)[-1]["content"]
-    assert "ready for your review" in last
+    messages = [m["content"] for m in chats.list_messages(chat_id)]
+    assert "ready for your review" in messages[-1]
+    # Live progress lines were posted while it ran, in order.
+    assert any("Solve started" in m for m in messages)
+    assert any("Repro gate" in m for m in messages)
+    assert any("Full test suite" in m for m in messages)
 
 
 def test_cannot_solve_before_explain_is_ready(fake_db: FakeDB) -> None:
@@ -57,6 +61,18 @@ def test_cannot_solve_before_explain_is_ready(fake_db: FakeDB) -> None:
     jobs.update_job(job_id, "queued", {"phase": "preparing"})
     with pytest.raises(runner.JobError):
         runner.start_solve(chat_id, good_llm(), CodeAwareSandbox(), wait=True)
+
+
+def test_solve_again_after_a_finished_run(fake_db: FakeDB, tmp_path: Path) -> None:
+    chat_id, job_id = ready_chat(tmp_path)
+    runner.start_solve(chat_id, good_llm(), CancellingSandbox(job_id), wait=True)
+    job = jobs.get_job(job_id)
+    assert job is not None and job["status"] == "cancelled"
+    # The user presses "Solve again": the run starts clean and reaches review.
+    assert runner.start_solve(chat_id, good_llm(), CodeAwareSandbox(), wait=True) == job_id
+    finish(job_id)
+    job = jobs.get_job(job_id)
+    assert job is not None and job["status"] == "review"
 
 
 class CancellingSandbox(CodeAwareSandbox):

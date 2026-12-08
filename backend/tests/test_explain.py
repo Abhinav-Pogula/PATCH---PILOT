@@ -146,6 +146,8 @@ def test_chat_routes_flow(fake_db: FakeDB, monkeypatch: pytest.MonkeyPatch,
 
     events = client.get(f"/api/chat/{chat_id}/events").json()
     assert {"researcher", "system"} <= {e["agent"] for e in events}
+    # The UI draws text, never a dict, so the summary must be a non-empty string.
+    assert all(isinstance(e["summary"], str) and e["summary"] for e in events)
 
 
 def test_start_needs_a_source() -> None:
@@ -160,3 +162,13 @@ def test_chat_rejects_unbundled_local_folder(tmp_path: Path) -> None:
     (tmp_path / "ISSUE.md").write_text("Sample issue", encoding="utf-8")
     response = TestClient(app).post("/api/chat/start", json={"local_path": str(tmp_path)})
     assert response.status_code == 400
+
+
+def test_chat_saves_explicit_rule_and_sees_real_phase() -> None:
+    llm = FakeLLM(structured=[ChatReply(reply="Ok.", new_constraints=[])])
+    state = new_explain_state("c1", "local://x", "bug", "", "")
+    reply = chat_agent.answer(llm, state, [], "Rule: use f-strings only", phase="escalated")
+    assert reply.new_constraints == ["use f-strings only"]  # saved even if the model missed it
+    context = llm.seen[-1][-1].content
+    assert "JOB PHASE (the truth for status questions): escalated" in context
+    assert "Nothing is running" in context
