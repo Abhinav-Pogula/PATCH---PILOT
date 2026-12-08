@@ -3,7 +3,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import chat_routes, repo_routes
+from app.api import chat_routes, job_routes, repo_routes
 from app.config import get_settings
 from app.logs import get_logger, setup_logging
 
@@ -22,6 +22,7 @@ app.add_middleware(
 
 app.include_router(repo_routes.router)
 app.include_router(chat_routes.router)
+app.include_router(job_routes.router)
 
 
 @app.get("/health")

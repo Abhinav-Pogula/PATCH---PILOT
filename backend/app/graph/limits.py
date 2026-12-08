@@ -9,6 +9,9 @@ MAX_FULL_LOOPS = 2  # times the Researcher may give a NEW hypothesis
 MAX_DIFF_FILES = 3
 MAX_DIFF_CHANGED_LINES = 50
 
+# LangGraph stops a run after this many steps (worst case Graph 2 needs about 60)
+GRAPH_RECURSION_LIMIT = 150
+
 # Budget per issue
 JOB_TIME_LIMIT_SECONDS = 20 * 60
 JOB_TOKEN_BUDGET = 400_000

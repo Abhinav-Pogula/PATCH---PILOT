@@ -22,9 +22,7 @@ def log_event(chat_id: str, event: Event, job_id: str | None = None) -> dict[str
     return rows(get_db().table("events").insert(data).execute().data)[0]
 
 
-def list_events(
-    chat_id: str, job_id: str | None = None, after_id: int = 0
-) -> list[dict[str, Any]]:
+def list_events(chat_id: str, job_id: str | None = None, after_id: int = 0) -> list[dict[str, Any]]:
     """Events of a chat (or one job), oldest first. after_id lets the UI fetch only new ones."""
     query = get_db().table("events").select("*").eq("chat_id", chat_id).gt("id", after_id)
     if job_id is not None:

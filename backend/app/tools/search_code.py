@@ -153,7 +153,15 @@ class CodeIndex:
         self.chunks = chunks
         self.embedder = embedder
         self.bm25 = BM25Okapi([tokenize(c.text) for c in chunks])
-        vectors = _normalize(np.array(embedder.embed_documents([c.text for c in chunks])))
+        texts = [c.text for c in chunks]
+        try:
+            vectors = _normalize(np.array(embedder.embed_documents(texts)))
+        except Exception as err:  # noqa: BLE001 - quota/network errors must not stop search
+            # Free-tier Gemini allows ~100 embeddings a minute. Keep FAISS working with
+            # the offline HashEmbedder instead of crashing the Researcher.
+            log.warning("embeddings failed (%s): using offline HashEmbedder", str(err)[:200])
+            self.embedder = HashEmbedder()
+            vectors = _normalize(np.array(self.embedder.embed_documents(texts)))
         self.faiss = faiss.IndexFlatIP(vectors.shape[1])  # cosine, after normalizing
         self.faiss.add(vectors)
 
@@ -170,9 +178,7 @@ class CodeIndex:
         pool = min(len(self.chunks), max(k * 4, 20))
         bm25_scores = self.bm25.get_scores(tokenize(query))
         bm25_rank = [int(i) for i in np.argsort(-bm25_scores)[:pool] if bm25_scores[i] > 0]
-        query_vec = _normalize(np.array([self.embedder.embed_query(query)]))
-        _, ids = self.faiss.search(query_vec, pool)
-        vector_rank = [int(i) for i in ids[0] if i >= 0]
+        vector_rank = self._vector_rank(query, pool)
 
         scores: dict[int, float] = {}
         found_by: dict[int, list[str]] = {}
@@ -196,6 +202,17 @@ class CodeIndex:
                 break
         log.info("search: %r -> %s", query[:80], [(h.path, h.start_line) for h in hits])
         return hits
+
+
+    def _vector_rank(self, query: str, pool: int) -> list[int]:
+        """FAISS ranking. If the query embedding fails (quota), fall back to BM25 only."""
+        try:
+            query_vec = _normalize(np.array([self.embedder.embed_query(query)]))
+        except Exception as err:  # noqa: BLE001 - quota/network errors must not stop search
+            log.warning("query embedding failed (%s): BM25 only", str(err)[:200])
+            return []
+        _, ids = self.faiss.search(query_vec, pool)
+        return [int(i) for i in ids[0] if i >= 0]
 
 
 def _looks_like_test(path: str) -> bool:

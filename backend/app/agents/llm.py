@@ -30,3 +30,15 @@ def load_prompt(name: str) -> str:
     from pathlib import Path
 
     return (Path(__file__).resolve().parent / "prompts" / f"{name}.md").read_text(encoding="utf-8")
+
+
+def structured_call(llm: Any, model: type, messages: list[Any]) -> tuple[Any, int]:
+    """Ask for a Pydantic object. Returns (object, tokens used) so the job budget can count."""
+    result = llm.with_structured_output(model, include_raw=True).invoke(messages)
+    if not isinstance(result, dict):  # fake models in tests return the object directly
+        return result, 0
+    if result.get("parsed") is None:
+        raise ValueError(f"Model did not return a valid {model.__name__}: "
+                         f"{result.get('parsing_error')}")
+    usage = getattr(result.get("raw"), "usage_metadata", None) or {}
+    return result["parsed"], int(usage.get("total_tokens", 0))

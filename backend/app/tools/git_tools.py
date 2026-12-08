@@ -15,8 +15,9 @@ from app.tools.read_file import ToolError, safe_path
 log = get_logger("tools.git")
 
 GIT_TIMEOUT_SECONDS = 120
-# Never run hooks, never ask for a password.
-SAFE_GIT = ["git", "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper="]
+# Never run hooks, never ask for a password, keep line endings exactly as in the repo.
+SAFE_GIT = ["git", "-c", f"core.hooksPath={os.devnull}", "-c", "credential.helper=",
+            "-c", "core.autocrlf=false"]
 
 
 class CommitInfo(BaseModel):

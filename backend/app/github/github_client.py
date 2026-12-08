@@ -89,8 +89,8 @@ def get_snapshot(url: str) -> RepoSnapshot:
         default_branch=repo.default_branch,
         commit_sha=sha,
         stars=repo.stargazers_count,
-        languages=repo.get_languages(),
-        topics=repo.get_topics(),
+        languages=_languages(repo),
+        topics=[t for t in repo.get_topics() if isinstance(t, str)],
         readme=_read_readme(repo),
         paths=paths,
         files=files,
@@ -133,6 +133,13 @@ def get_issue(url: str, number: int) -> IssueSummary:
         created_at=issue.created_at.isoformat(),
         body=issue.body or "",
     )
+
+
+def _languages(repo: Repository) -> dict[str, int]:
+    """Language -> bytes. Newer PyGithub also returns a 'url' key with a string; drop it."""
+    raw = repo.get_languages()
+    return {name: size for name, size in dict(raw).items()
+            if isinstance(size, int) and not isinstance(size, bool)}
 
 
 def _read_readme(repo: Repository) -> str:
