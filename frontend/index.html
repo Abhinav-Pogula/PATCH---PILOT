@@ -1,13 +1,410 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
-</html>
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PatchPilot — Find and Solve GitHub Issues</title>
+  <link rel="stylesheet" href="/src/App.css">
+  <style>
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      overflow-y: auto;
+    }
+    .pp-stage {
+      position: relative;
+      width: 100%;
+      min-height: 680px;
+      height: 100svh;
+      max-width: 100vw;
+      overflow: hidden;
+      background: #000000;
+      color: #FFFFFF;
+      -webkit-font-smoothing: antialiased;
+    }
+    .pp-stage, .pp-stage * { box-sizing: border-box; }
+
+    /* Interactive grid canvas + subtle blue/cyan/green corner ambient lighting */
+    .pp-grid {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+      pointer-events: none;
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.82) 24%, rgba(0, 0, 0, 0.22) 46%, rgba(0, 0, 0, 0) 56%);
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.82) 24%, rgba(0, 0, 0, 0.22) 46%, rgba(0, 0, 0, 0) 56%);
+    }
+    .pp-grid-pattern {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.11) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.11) 1px, transparent 1px),
+        linear-gradient(to right, rgba(16, 185, 129, 0.16) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(16, 185, 129, 0.16) 1px, transparent 1px);
+      background-size: 48px 48px, 48px 48px, 192px 192px, 192px 192px;
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.78) 24%, rgba(0, 0, 0, 0.2) 46%, rgba(0, 0, 0, 0) 56%);
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.78) 24%, rgba(0, 0, 0, 0.2) 46%, rgba(0, 0, 0, 0) 56%);
+    }
+    .pp-corner-glow {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .pp-corner-glow i {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(120px);
+      opacity: 0.16;
+    }
+    .pp-g1 { right: -10%; top: -12%; width: 42%; height: 48%; background: #38BDF8; opacity: 0.18; }
+    .pp-g2 { right: -14%; top: 28%; width: 34%; height: 46%; background: #10B981; opacity: 0.14; }
+    .pp-g3 { right: -8%; bottom: -14%; width: 44%; height: 46%; background: #22D3EE; opacity: 0.15; }
+    .pp-g4 { left: -14%; bottom: -18%; width: 32%; height: 36%; background: #60A5FA; opacity: 0.10; }
+    .pp-vignette {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background: radial-gradient(ellipse at 50% 45%, rgba(0, 0, 0, 0) 38%, rgba(0, 0, 0, 0.72) 100%);
+    }
+
+    /* Crowd stage anchored flush at the bottom of the hero viewport */
+    .pp-crowd {
+      position: absolute;
+      z-index: 4;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: clamp(200px, 30vh, 270px);
+      pointer-events: none;
+      transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s ease;
+    }
+    .pp-pw { position: absolute; left: 0; bottom: 0; }
+    .pp-pe { width: 100%; height: 100%; will-change: transform; transform-origin: 50% 88%; }
+    .pp-hp { position: relative; width: 100%; height: 100%; }
+    .pp-peep {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .pp-fallback-peep {
+      position: absolute;
+      bottom: -6px;
+      transform-origin: 50% 88%;
+      animation: ppFallbackWobble 2.8s ease-in-out infinite;
+      filter: drop-shadow(1.5px 0 0 #FFFFFF) drop-shadow(-1.5px 0 0 #FFFFFF) drop-shadow(0 1.5px 0 #FFFFFF) drop-shadow(0 -1.5px 0 #FFFFFF);
+    }
+    @keyframes ppFallbackWobble {
+      0%, 100% { transform: translateX(-50%) rotate(-2deg) translateY(0); }
+      50% { transform: translateX(-50%) rotate(2deg) translateY(-4px); }
+    }
+
+    /* Speech bubbles (always sharp, above all crowd layers) */
+    .pp-tip {
+      position: absolute;
+      z-index: 25;
+      left: 0;
+      top: 0;
+      pointer-events: none;
+      will-change: transform;
+      transition: opacity 0.25s ease;
+    }
+    .pp-cen {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      transform: translateX(-50%);
+      width: max-content;
+    }
+    .pp-tbox {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      min-height: 36px;
+      padding: 6px 14px;
+      border-radius: 12px;
+      background: rgba(17, 17, 20, 0.94);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+      color: #FFFFFF;
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      box-shadow: 0 16px 34px -10px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.06);
+      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.35;
+      transform: scale(0);
+      opacity: 0;
+      transform-origin: 50% 100%;
+      transition: transform .32s cubic-bezier(.3, 1.5, .5, 1), opacity .22s ease;
+    }
+    .pp-tbox::after {
+      content: "";
+      position: absolute;
+      left: var(--pointer, 50%);
+      bottom: -6px;
+      width: 11px;
+      height: 11px;
+      margin-left: -5.5px;
+      background: rgba(17, 17, 20, 0.94);
+      border-right: 1px solid rgba(16, 185, 129, 0.45);
+      border-bottom: 1px solid rgba(16, 185, 129, 0.45);
+      transform: rotate(45deg);
+    }
+    .pp-pw.is-speaking .pp-peep {
+      filter: drop-shadow(1.5px 0 0 #10B981) drop-shadow(-1.5px 0 0 #10B981) drop-shadow(0 1.5px 0 #10B981) drop-shadow(0 -1.5px 0 #10B981) drop-shadow(0 0 12px rgba(16, 185, 129, 0.45)) !important;
+    }
+
+    /* Paper-plane button morph, flight layer, and next-section transition */
+    #pp-submit-btn {
+      position: relative;
+      overflow: hidden;
+      min-width: 96px;
+      transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1),
+                  width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                  min-width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                  padding 0.24s ease,
+                  opacity 0.2s ease,
+                  background-color 0.2s ease,
+                  color 0.2s ease,
+                  box-shadow 0.24s ease;
+    }
+    #pp-submit-btn.is-morphing {
+      min-width: 42px;
+      width: 42px;
+      padding-inline: 0 !important;
+      background: #10B981;
+      color: #052E16;
+      box-shadow: 0 0 28px rgba(16, 185, 129, 0.75);
+      transform: scale(1.06) rotate(-8deg);
+    }
+    #pp-submit-btn.is-morphing .pp-btn-label {
+      opacity: 0;
+      width: 0;
+      overflow: hidden;
+      margin: 0;
+    }
+    #pp-submit-btn.is-morphing .pp-btn-plane {
+      transform: scale(1.25) rotate(-12deg);
+    }
+    #pp-submit-btn.is-launching {
+      opacity: 0;
+      transform: scale(0.75);
+      pointer-events: none;
+    }
+
+    .pp-flight-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 60;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .pp-flying-plane {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 44px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      background: radial-gradient(circle at 35% 35%, #6ee7b7, #10B981 68%);
+      color: #042014;
+      box-shadow: 0 0 32px rgba(16, 185, 129, 0.85), 0 0 70px rgba(56, 189, 248, 0.45);
+      opacity: 0;
+      will-change: transform, opacity;
+    }
+    .pp-flight-trail {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .pp-hero-main {
+      transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s ease;
+    }
+    .pp-stage.is-transitioning .pp-hero-main {
+      transform: translateY(-42px) scale(0.97);
+      opacity: 0.1;
+    }
+    .pp-stage.is-transitioning .pp-crowd {
+      transform: translateY(34px);
+      opacity: 0.12;
+    }
+    .pp-stage.is-transitioning .pp-tip {
+      opacity: 0;
+    }
+    .pp-transition-cue {
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      opacity: 0;
+      transform: translateY(20px) scale(0.98);
+      pointer-events: none;
+      transition: opacity 0.48s ease 0.12s, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.12s;
+    }
+    .pp-stage.is-transitioning .pp-transition-cue {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    @keyframes ppShake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-6px); }
+      40% { transform: translateX(6px); }
+      60% { transform: translateX(-4px); }
+      80% { transform: translateX(4px); }
+    }
+    .pp-shake {
+      animation: ppShake 0.36s ease-in-out;
+    }
+  </style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body overflow-x-hidden overflow-y-auto">
+  <div id="pp-root" class="pp-stage">
+    <!-- Interactive Background Grid & Corner Ambient Lighting -->
+    <div class="pp-grid-pattern" aria-hidden="true"></div>
+    <canvas id="pp-grid" class="pp-grid" aria-hidden="true"></canvas>
+    <div class="pp-corner-glow" aria-hidden="true">
+      <i class="pp-g1"></i><i class="pp-g2"></i><i class="pp-g3"></i><i class="pp-g4"></i>
+    </div>
+    <div class="pp-vignette" aria-hidden="true"></div>
+
+    <!-- Centered Main Content (Clean Reference Layout) -->
+    <main class="pp-hero-main relative z-10 flex flex-col items-center justify-center px-lg text-center max-w-[900px] mx-auto">
+      <h1 class="font-display text-dark-on-surface">
+        <span>Want to find and</span>
+        <span>solve issues?</span>
+        <em>Enter your GitHub<br>repository.</em>
+      </h1>
+
+      <!-- Soft Pill-Shaped Repo Input Form -->
+      <form id="pp-form" class="w-full max-w-[660px]" novalidate>
+        <div id="pp-input-pill" class="flex items-center gap-sm p-2 pl-xl rounded-full bg-white/[0.04] backdrop-blur-xl border border-white/15 shadow-[0_20px_50px_-16px_rgba(0,0,0,0.9)] focus-within:border-dark-primary/70 focus-within:bg-white/[0.06] transition-all duration-state-change">
+          <div class="flex items-center gap-sm flex-1 min-w-0">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" class="text-dark-on-surface-variant shrink-0" aria-hidden="true">
+              <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+            <input id="pp-input" type="text" required autocomplete="off" spellcheck="false" aria-describedby="pp-status" placeholder="Enter your GitHub repo link..." aria-label="GitHub repository link" class="w-full bg-transparent border-0 text-dark-on-surface placeholder:text-dark-on-surface-variant font-body text-body-lg focus:ring-0 focus:outline-none py-sm">
+          </div>
+
+          <button id="pp-submit-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="submit" class="inline-flex items-center justify-center gap-xs h-12 px-xl rounded-full bg-dark-primary hover:bg-reach-green text-dark-on-primary hover:text-dark-on-surface shrink-0">
+            <span data-design-text-token="label-lg" class="pp-btn-label font-label text-label-lg">Send</span>
+            <svg class="pp-btn-plane transition-transform duration-200" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M22 2L11 13M22 2L15 22L11 13L2 9L22 2Z" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </button>
+        </div>
+        <p id="pp-status" class="mt-sm font-mono text-mono-xs text-dark-on-surface-variant min-h-[1rem]" aria-live="polite"></p>
+      </form>
+    </main>
+
+    <!-- Paper Plane Flight Overlay & Next-Section Transition Cue -->
+    <div id="pp-flight-layer" class="pp-flight-layer" aria-hidden="true">
+      <svg class="pp-flight-trail" viewBox="0 0 1280 720" preserveAspectRatio="none">
+        <path id="pp-trail-path" d="" fill="none" stroke="rgba(16, 185, 129, 0.65)" stroke-width="2.5" stroke-dasharray="7 7" stroke-linecap="round"></path>
+      </svg>
+      <div id="pp-flying-plane" class="pp-flying-plane">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <path d="M22 2L11 13M22 2L15 22L11 13L2 9L22 2Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+      </div>
+    </div>
+
+    <div id="pp-transition-cue" class="pp-transition-cue" aria-live="polite">
+      <span class="font-mono text-mono-xs uppercase tracking-widest text-dark-primary">Transitioning to Repository Overview</span>
+      <p id="pp-transition-repo" class="font-display text-3xl md:text-4xl text-dark-on-surface"></p>
+    </div>
+
+    <!-- Animated Open-Peeps Style Crowd at Bottom -->
+    <div id="pp-crowd" class="pp-crowd" aria-hidden="true">
+      <div class="pp-fallback-peep" style="left:12%;width:118px;height:158px;z-index:12;animation-delay:-0.4s">
+        <svg class="pp-peep" viewBox="0 0 140 190" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M35 186C37 140 41 104 51 94C57 88 83 88 89 94C99 104 103 140 105 186Z" fill="#18181B" stroke="#000000" stroke-width="3"></path><path d="M49 46C49 27 59 20 71 20C83 20 91 28 91 46V64C91 77 82 85 70 85C58 85 49 77 49 64Z" fill="#FFFFFF" stroke="#000000" stroke-width="3"></path></svg>
+      </div>
+      <div class="pp-fallback-peep" style="left:46%;width:132px;height:178px;z-index:26;animation-delay:-0.9s">
+        <svg class="pp-peep" viewBox="0 0 140 190" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M37 186L43 102C45 92 55 88 70 88C85 88 95 92 97 102L103 186Z" fill="#18181B" stroke="#000000" stroke-width="3"></path><rect x="51" y="34" width="38" height="48" rx="18" fill="#FFFFFF" stroke="#000000" stroke-width="3"></rect></svg>
+      </div>
+      <div class="pp-fallback-peep" style="left:82%;width:124px;height:166px;z-index:20;animation-delay:-1.5s">
+        <svg class="pp-peep" viewBox="0 0 140 190" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M38 186L44 102C46 92 56 88 70 88C84 88 94 92 96 102L102 186Z" fill="#FFFFFF" stroke="#000000" stroke-width="3"></path><path d="M52 40C52 30 60 26 70 26C80 26 88 30 88 40V64C88 75 80 83 70 83C60 83 52 75 52 64Z" fill="#FFFFFF" stroke="#000000" stroke-width="3"></path></svg>
+      </div>
+    </div>
+  </div>
+
+  <!-- Below-the-fold Project Information & Workflow Section (Clean Reference Structure) -->
+  <section id="pp-details" class="relative z-10 border-t border-white/10 bg-dark-surface">
+    <div class="max-w-[1040px] mx-auto px-lg py-28 flex flex-col gap-2xl">
+      <div class="flex flex-col gap-md max-w-[660px]">
+        <span class="font-mono text-mono-xs uppercase tracking-widest text-dark-primary">How PatchPilot Works</span>
+        <h2 class="font-display text-4xl md:text-5xl text-dark-on-surface leading-[1.08] tracking-tight font-medium">
+          From repository link to <em class="italic text-dark-primary font-normal">resolved issue</em>, in one workspace.
+        </h2>
+        <p class="font-display text-lg text-dark-on-surface-variant leading-relaxed font-normal">
+          Paste any public GitHub URL above to map its architecture, surface contributor-ready issues, and inspect affected files with guided solution plans.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-xl">
+        <a href="./repository.html?repo=vercel/next.js" class="group p-xl rounded-2xl bg-white/[0.025] border border-white/10 hover:border-white/25 transition-colors flex flex-col justify-between gap-lg">
+          <div class="flex flex-col gap-md">
+            <span class="font-mono text-mono-xs text-dark-primary uppercase">01 / Analyze</span>
+            <h3 class="font-display text-2xl text-dark-on-surface">Instant Repo Intelligence</h3>
+            <p class="font-body text-body-md text-dark-on-surface-variant leading-relaxed">
+              Summarizes README context, language breakdown, and active contribution queues without cloning locally.
+            </p>
+          </div>
+          <span class="font-mono text-mono-xs text-dark-primary group-hover:translate-x-1 transition-transform">Open Repository Overview →</span>
+        </a>
+
+        <a href="./architecture.html?repo=vercel/next.js" class="group p-xl rounded-2xl bg-white/[0.025] border border-white/10 hover:border-white/25 transition-colors flex flex-col justify-between gap-lg">
+          <div class="flex flex-col gap-md">
+            <span class="font-mono text-mono-xs text-dark-primary uppercase">02 / Investigate</span>
+            <h3 class="font-display text-2xl text-dark-on-surface">Interactive Architecture</h3>
+            <p class="font-body text-body-md text-dark-on-surface-variant leading-relaxed">
+              Trace end-to-end flow, explore every folder and file, and inspect dependencies before touching a single line.
+            </p>
+          </div>
+          <span class="font-mono text-mono-xs text-dark-primary group-hover:translate-x-1 transition-transform">Open Architecture &amp; Stack →</span>
+        </a>
+
+        <a href="./workspace.html?repo=vercel/next.js" class="group p-xl rounded-2xl bg-white/[0.025] border border-white/10 hover:border-white/25 transition-colors flex flex-col justify-between gap-lg">
+          <div class="flex flex-col gap-md">
+            <span class="font-mono text-mono-xs text-dark-primary uppercase">03 / Resolve</span>
+            <h3 class="font-display text-2xl text-dark-on-surface">Workspace &amp; Chat Review</h3>
+            <p class="font-body text-body-md text-dark-on-surface-variant leading-relaxed">
+              Open any issue in the developer workspace or chat review to inspect code, discuss root causes, and verify diffs.
+            </p>
+          </div>
+          <span class="font-mono text-mono-xs text-dark-primary group-hover:translate-x-1 transition-transform">Open Developer Workspace →</span>
+        </a>
+      </div>
+
+      <div class="pt-xl border-t border-white/10 flex flex-wrap items-center justify-between gap-md">
+        <div class="flex flex-wrap items-center gap-md">
+          <span class="font-mono text-mono-xs text-dark-on-surface-variant uppercase tracking-wider">Quick Launch:</span>
+          <button type="button" data-sample-repo="vercel/next.js" class="pp-sample-repo font-mono text-mono-xs text-dark-on-surface-variant hover:text-dark-primary transition-colors">vercel/next.js</button>
+          <button type="button" data-sample-repo="fastapi/fastapi" class="pp-sample-repo font-mono text-mono-xs text-dark-on-surface-variant hover:text-dark-primary transition-colors">fastapi/fastapi</button>
+          <button type="button" data-sample-repo="py-calculator-bug" class="pp-sample-repo font-mono text-mono-xs text-dark-on-surface-variant hover:text-dark-primary transition-colors">py-calculator-bug</button>
+          <a href="./review.html?repo=vercel/next.js&amp;issue=74219" class="font-mono text-mono-xs text-sky-400 hover:underline">Chat Review →</a>
+        </div>
+        <span class="font-display text-lg text-dark-on-surface">PatchPilot<span class="text-dark-primary">.</span></span>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="/src/hero.js"></script>
+</body></html>

@@ -24,6 +24,7 @@ from app.logs import get_logger
 
 log = get_logger("api.chat")
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+TOY_REPOS = Path(__file__).resolve().parents[3] / "toy-repos"
 
 
 class StartChat(BaseModel):
@@ -69,6 +70,8 @@ def start_chat(body: StartChat, background: BackgroundTasks) -> StartReply:
     """Create the chat and start Graph 1 (pre-flight + Researcher) in the background."""
     if body.local_path:
         folder = Path(body.local_path).resolve()
+        if folder.parent != TOY_REPOS:
+            raise HTTPException(400, "Choose a bundled practice repository.")
         issue_file = folder / "ISSUE.md"
         if not issue_file.is_file():
             raise HTTPException(400, f"No ISSUE.md in {folder}")
@@ -87,7 +90,7 @@ def start_chat(body: StartChat, background: BackgroundTasks) -> StartReply:
     job_id = jobs.create_job(chat_id)
     workdir, sha = "", ""
     if body.local_path:
-        sha = copy_local_repo(Path(body.local_path).resolve(), workspace_for(chat_id))
+        sha = copy_local_repo(folder, workspace_for(chat_id))
         workdir = str(workspace_for(chat_id))
     state = new_explain_state(chat_id, repo_url, bug_report, workdir, sha)
     state["job_id"] = job_id
@@ -97,15 +100,24 @@ def start_chat(body: StartChat, background: BackgroundTasks) -> StartReply:
     return StartReply(chat_id=chat_id, job_id=job_id, status="preparing")
 
 
+def _failed_state(state: PatchPilotState, reason: str) -> PatchPilotState:
+    """Return a shallow copy of state marked as failed without widening the TypedDict."""
+    failed = state.copy()
+    failed["status"] = "failed"
+    failed["escalation_reason"] = reason
+    return failed
+
+
 def run_explain(chat_id: str, job_id: str, state: PatchPilotState) -> None:
     """Background task: run Graph 1, save the state, post the explain message."""
+    final: PatchPilotState
     try:
         final = ExplainGraph(get_chat_model()).run(state)
     except LLMNotConfiguredError as err:
-        final = {**state, "status": "failed", "escalation_reason": str(err)}
+        final = _failed_state(state, str(err))
     except Exception as err:  # noqa: BLE001 - report every crash in the chat, never hide it
         log.exception("explain crashed")
-        final = {**state, "status": "failed", "escalation_reason": f"Explain crashed: {err}"}
+        final = _failed_state(state, f"Explain crashed: {err}")
     phase = "failed" if final.get("status") == "failed" else "ready"
     status: JobStatus = "failed" if phase == "failed" else "queued"
     jobs.update_job(job_id, status, {**state_to_json(final), "phase": phase})
