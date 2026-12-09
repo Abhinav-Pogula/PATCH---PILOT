@@ -1,146 +1,327 @@
-﻿# PatchPilot
+# PatchPilot
 
-PatchPilot helps contributors go from “Where does this bug live?” to a patch they can review. Open a public GitHub repository, follow an issue into the source, and discuss the fix alongside the relevant files. With the experimental agent backend connected, PatchPilot can reproduce the bug, propose an edit, and test it against the original commit.
+Paste a GitHub repo link, pick an issue, and PatchPilot explains the bug using the real code from the repo. Say **"Solve it"** and three agents (Researcher, Tester, Coder) try to fix it inside a Docker sandbox. You review the diff and the test results, then download the patch.
 
-![PatchPilot landing page with the repository input above the illustrated crowd](docs/screenshots/landing.png)
+**The core idea is a test-driven state machine.** No fix is accepted until a new test proves the bug exists (it fails), and the same test proves the fix works (it passes). Nothing that passed before is allowed to break.
+
+![PatchPilot landing page](docs/screenshots/landing.png)
+
+## Quick start (run it locally with Docker)
+
+PatchPilot runs on your own computer. You need only **Docker Desktop** and a filled `backend/.env`. No Python or Node install.
+
+1. Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/). Wait for "Engine running".
+2. Clone the repo and make the settings file:
+   ```bash
+   git clone https://github.com/Abhinav-Pogula/PATCH---PILOT.git
+   cd PATCH---PILOT
+   cp .env.example backend/.env        # Windows: copy .env.example backend\.env
+   ```
+3. Open `backend/.env` and fill in `GEMINI_API_KEY`, `GEMINI_MODEL`, `GITHUB_TOKEN`, `SUPABASE_URL` and `SUPABASE_KEY` (see [the settings table](#3-backend)).
+4. Start everything:
+   ```bash
+   docker compose up --build
+   ```
+5. Open http://localhost:5173. Check the backend at http://localhost:8000/health. It should show `{"status":"ok"}`.
+
+The first start takes a few minutes (it builds the images). The first Explain also builds the sandbox image once.
+
+Note: the backend container uses your computer's Docker (`/var/run/docker.sock`) to start the sandbox containers. Only run this on your own computer. Repo code still runs only inside the locked-down sandbox containers.
+
+To stop: `Ctrl+C`, then `docker compose down`.
+
+**Just want to look around?** Run only the frontend: `docker compose up --build --no-deps frontend`. It opens in demo mode with the toy repos. Explain and Solve need the backend.
+
+Prefer to run without Docker Compose? See [Run it on your computer](#run-it-on-your-computer).
 
 ## Contents
 
-- [Quick start](#quick-start)
-- [Product tour](#product-tour)
-- [Architecture](#architecture)
-  - [From issue to approved patch](#from-issue-to-approved-patch)
-- [Practice repositories](#practice-repositories)
-- [Connect the agent backend](#connect-the-agent-backend)
-- [Source map](#source-map)
-- [Build, test, and deploy](#build-test-and-deploy)
+- [Results](#results)
+- [How it works](#how-it-works)
+- [The four safety rules](#the-four-safety-rules)
+- [What is real and what is a demo](#what-is-real-and-what-is-a-demo)
+- [Run it on your computer](#run-it-on-your-computer)
+- [Optional: deploy on a server](#optional-deploy-on-a-server)
+- [Troubleshooting](#troubleshooting)
+- [Project layout](#project-layout)
 
-## Quick start
+## Results
 
-From the repository root, with Node.js 22.12 or later and npm installed, run
+These are real runs with Gemini and Docker. Nothing in this table is estimated.
 
-```sh
+| Repo and issue | Result | Tests after fix (before) | Notes |
+|---|---|---|---|
+| `toy-repos/py-calculator-bug` (even-length median is wrong) | Solved | 11 passed (9) | 1 Coder run, no new lint errors |
+| [shamy-taqsim #1](https://github.com/omarelshamy25x/shamy-taqsim/issues/1) | Solved | 37 passed (33) | 1 Coder run |
+| [shamy-arqam #2](https://github.com/omarelshamy25x/shamy-arqam/issues/2) | Solved | 302 passed (300) | Solved on the first try |
+| [shamy-tarqim #1](https://github.com/omarelshamy25x/shamy-tarqim/issues/1) | Solved after a user rule | 42 passed (41) | First run escalated (new ruff lint). Solved after the rule "use f-strings only". Known issue: the patch puts `}` in `OPENERS`, so it needs a human fix before going upstream. |
+| [shamy-arabic-nlp #426](https://github.com/omarelshamy25x/shamy-arabic-nlp/issues/426) | Escalated (correct) | – (615) | The issue asks `normalize()` to keep newlines, but the existing test `test_normalize_whitespace` expects them to become spaces. PatchPilot tried 9 patches, refused every one that broke a passing test, and escalated with the reason. |
+
+The other toy repos (`py-date-parser-bug`, `py-text-utils-bug`, `mern-cart-total-bug`, `mern-todo-api-bug`) have not had a full Solve run yet.
+
+## How it works
+
+```mermaid
+flowchart TD
+    A[Paste repo link] --> B[Repo overview and issues]
+    B --> C[Pick an issue]
+    subgraph G1[Graph 1: Explain]
+        C --> P[Pre-flight: clone at a fixed commit, install, baseline test run]
+        P --> R1[Researcher: FAISS + BM25 search, AST outline, git blame]
+    end
+    R1 --> U{User approves the plan in chat}
+    U -- Solve it --> T1
+    subgraph G2[Graph 2: Solve, runs in the background]
+        T1[Tester: write the smallest repro test] --> RC{Fails twice, for the right reason?}
+        RC -- no, max 3 tries --> T1
+        RC -- yes --> L[Lock tests and test config, save SHA-256 hashes]
+        L --> CO[Coder: small search/replace edits]
+        CO --> V[Verify in a fresh sandbox: repro test, full suite vs baseline, ruff + mypy]
+        V --> DG[Diff rules: max 3 files, 50 lines]
+        DG --> RV[Reviewer: read-only verdict]
+        V -- fail --> RR{Retry router}
+        DG -- fail --> RR
+        RV -- reject --> RR
+        RR -- under 3 patch tries --> CO
+        RR -- under 2 full loops --> PL[Researcher gives a NEW hypothesis]
+        PL --> CO
+        RR -- limits reached --> ESC[Escalate with the reason and the best patch]
+    end
+    RV -- approve --> H{Human review}
+    H -- approve --> D[Download the patch]
+```
+
+Agents: **Chat** (talks to you), **Researcher**, **Tester**, **Coder**, **Reviewer**. The flow between them is plain LangGraph code, not an LLM.
+
+## The four safety rules
+
+1. **Baseline run.** The full test suite runs once before any change, so "nothing that passed may fail" can be checked.
+2. **Repro gate.** The new test must fail twice in a row, for the reason in the bug report, not because of an import or syntax error.
+3. **Lock.** Tests, test config and CI files become read-only and are hashed. The Coder's edit tool refuses them.
+4. **Retry limits.** 3 repro tries, 3 patch tries per loop, 2 full loops, plus a 20-minute and 400k-token budget per issue. Escalating is a normal result, not a crash. All limits are in `backend/app/graph/limits.py`.
+
+Sandbox: all repo code runs only in Docker. Each run gets a fresh container, a non-root user, and limits on memory (1 GB), CPU (1), processes (256) and time. The install step has network. The test step runs with no network. No secrets go inside the container. Issue text and code comments are treated as data, never as instructions.
+
+## What is real and what is a demo
+
+- **Real (uses the backend):** the **Chat Review** page. Explain, chat, Solve, live progress, approve and patch download all go through the FastAPI backend.
+- **Simulated:** some **Workspace** tabs (Agents, DevOps, Diff) show demo data. The Workspace page calls GitHub without a token and falls back to built-in demo data when it hits the rate limit.
+- **Opening a pull request** has an API route (`POST /api/jobs/{id}/pull-request`), but it has not been tested on a real repo yet. Use patch download.
+- **Languages:** Python + pytest is tested end to end. JavaScript (Jest, Vitest, Mocha) support exists in the code but has not had a full Solve run.
+
+The frontend was built by a teammate. The backend, agents and sandbox are in `backend/`.
+
+## Run it on your computer
+
+This is the manual way, without Docker Compose. Docker Desktop is still needed for the sandbox.
+
+### What you need
+
+- Python 3.11 or newer (tested on 3.12 and 3.13)
+- Node.js 22 or newer
+- Git
+- Docker Desktop (Windows/macOS) or Docker Engine (Linux), **running**
+- A Gemini API key, a Supabase project, and a GitHub token
+
+### 1. Docker Desktop (Windows)
+
+1. Install Docker Desktop and use the WSL 2 backend.
+2. Start Docker Desktop and wait until it says "Engine running".
+3. Check it in PowerShell:
+   ```powershell
+   docker run --rm hello-world
+   ```
+   You should see "Hello from Docker!".
+4. If you get `docker-credential-desktop: executable file not found in %PATH%`, Docker's helper folder is missing from PATH. Fix it with one of these:
+   - Add `C:\Program Files\Docker\Docker\resources\bin` to your user PATH, then open a new terminal.
+   - Or open `%USERPROFILE%\.docker\config.json` and delete the line `"credsStore": "desktop",`.
+
+The first Explain builds the sandbox image `patchpilot-python`. That takes a few minutes once. After that, pre-flight takes about 5 minutes per repo on Docker Desktop.
+
+### 2. Database (Supabase)
+
+Create a Supabase project. Open the SQL editor and run [`backend/app/database/tables.sql`](backend/app/database/tables.sql).
+
+### 3. Backend
+
+```powershell
+cd backend
+python -m venv .venv
+.venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
+pip install -e ".[dev]"
+copy ..\.env.example .env         # Linux/macOS: cp ../.env.example .env
+```
+
+Fill in `backend/.env`:
+
+| Setting | What it is |
+|---|---|
+| `GEMINI_API_KEY` | Your Gemini key |
+| `GEMINI_MODEL` | A model your key can use. We used `gemini-3.1-flash-lite` and `gemini-3.5-flash-lite`. |
+| `GITHUB_TOKEN` | A GitHub token (reads public repos) |
+| `SUPABASE_URL`, `SUPABASE_KEY` | From Supabase, Project Settings > API |
+| `FRONTEND_ORIGIN` | The exact frontend address, for example `http://localhost:5173` (no trailing slash) |
+
+Secrets live only in `backend/.env`. Never commit it.
+
+Check and start:
+
+```powershell
+pytest -q                          # expected: 153 passed, 4 skipped
+uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000/health. You should see `{"status":"ok"}`. API docs are at http://127.0.0.1:8000/docs.
+
+### 4. Frontend
+
+In a second terminal, from the repo root:
+
+```powershell
+echo VITE_API_BASE_URL=http://127.0.0.1:8000 > frontend\.env.local
 npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Open the address Vite prints. For a walkthrough that needs no credentials, enter **py-calculator-bug** or choose it under **Quick Launch**. Open issue **#1**. The report gives a four-number example you can check by hand. The median of `[1, 2, 3, 4]` should be `2.5`, but the implementation returns `3.0`.
+Open http://localhost:5173. You can also set the backend address in the sidebar under **API Endpoint**.
 
-The standalone explorer includes five practice repositories with prepared examples. For public repositories it reads GitHub’s API, subject to the anonymous rate limit, and labels fallback data when live requests fail. In standalone mode, chat uses local responses and the workspace simulates pipeline activity. Connect the backend for model-generated analysis, Docker test runs, patch downloads, and GitHub pull requests.
+### 5. Try it
 
-## Product tour
+1. Paste `https://github.com/omarelshamy25x/shamy-arqam`.
+2. Open **Chat Review** for issue **#2**.
+3. Click **Run Explain Analysis** and read the plan.
+4. Type **Solve it**. A run takes about 5 to 10 minutes.
+5. Review the diff and test results, approve, and download the patch.
 
-All four screenshots below follow the same calculator issue in **practice mode**. Select any image to inspect it at full size.
+To add a rule before solving, start a chat message with `Rule:`, for example `Rule: use f-strings only`.
 
-| Repository Overview | Architecture & Stack |
-| --- | --- |
-| [![Calculator overview showing the bug report, architecture and stack](docs/screenshots/repository.png)](docs/screenshots/repository.png) | [![Calculator architecture view with module graph and selected file](docs/screenshots/architecture.png)](docs/screenshots/architecture.png) |
-| Start with the project summary, then open the even-length median issue. | Select a module to inspect its path and connections. For live repositories the frontend infers the map from the file tree and manifests. |
+## Optional: deploy on a server
 
-| Developer Workspace | Chat Review |
-| --- | --- |
-| [![Workspace showing the median investigation beside calculator/stats.py](docs/screenshots/workspace.png)](docs/screenshots/workspace.png) | [![Engineering thread discussing why the median should average the middle pair](docs/screenshots/chat.png)](docs/screenshots/chat.png) |
-| Open `calculator/stats.py` beside the issue. The implementation sorts the input and returns the element at index `len(values) // 2`. | Choose **Explain root cause** to discuss the missing even-length case. Add a constraint or save review notes for this issue in the current tab. |
+You do not need this to try PatchPilot. Running locally is enough. This is only for hosting it for other people. The backend needs Docker, so it cannot run on hosts like Vercel or Render. Run the backend on a VM (we used Ubuntu 24.04, 2 vCPU, 8 GB RAM) and the frontend on Vercel.
 
-The landing page accepts a GitHub URL or an `owner/repository` pair. The four explorer pages have bookmarkable HTML entry points. For example, `/review.html?repo=practice/py-calculator-bug&issue=1` opens the conversation shown above.
+### 1. Install the basics and Docker
 
-## Architecture
-
-```mermaid
-flowchart LR
-    UI["React explorer"] --> Fixtures["Practice bundles"]
-    UI --> GH["GitHub API"]
-    UI --> API["FastAPI"]
-    API --> GH
-    API --> Graph["LangGraph · Explain and Solve"]
-    Graph --> Model["Gemini via LangChain"]
-    Graph --> Work["Git checkout and code search"]
-    Graph --> Docker["Docker test containers"]
-    API --> DB["Supabase Postgres"]
-    Graph --> DB
-    API -->|Job events via SSE| UI
+```bash
+sudo apt update && sudo apt -y upgrade
+sudo apt install -y git python3-venv python3-pip caddy
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER
+exit        # log in again so the docker group applies
+docker run --rm hello-world
 ```
 
-| Layer | Frameworks and responsibilities |
-| --- | --- |
-| Browser | Vite builds the animated HTML landing page and four React 19 views. Tailwind CSS styles the shell, chat, inspector, and architecture panels. The URL carries repository and issue selection. |
-| HTTP API | FastAPI, Uvicorn, and Pydantic expose repository metadata, issue conversations, and background job controls. PyGithub handles authenticated GitHub operations. |
-| Agents and retrieval | LangGraph coordinates two graphs. LangChain calls Gemini. Research tools combine BM25 and FAISS search with file reads and symbol outlines for Python and JavaScript/TypeScript. |
-| Execution | Language profiles select install, test, and check commands. Docker prepares a dependency image with network access, then runs verification in fresh, network-disabled containers with resource limits. Git worktrees isolate proposed changes. |
-| State and progress | Supabase stores chats, messages, job snapshots, and events. Explain runs as a background task. Solve runs in a background thread, saves progress after each step, and exposes server-sent events to the UI. |
+### 2. Get the code and install
 
-### From issue to approved patch
-
-1. **Explore.** The overview combines repository metadata, open issues, languages, and representative files. Open the architecture view to inspect modules or the workspace to read code alongside the issue.
-2. **Explain.** In Chat Review, **Run Explain Analysis** prepares a checkout at a specific commit or copies a bundled practice repo. Preflight detects a supported test runner, installs dependencies, and records baseline tests and checks. The Researcher searches the code and returns suspect files, a hypothesis, confidence, and a plan.
-3. **Discuss.** Ask for evidence, inspect a cited file, or add a constraint such as preserving a public function signature. The connected chat agent uses the investigation state and recent messages.
-4. **Solve.** The Tester writes a regression test and runs it twice to check that it reproduces the reported failure. The service locks protected files. The Coder proposes edits, and verification applies the patch to a fresh worktree, reruns the regression and full suite, and compares lint and type-check results with the baseline.
-5. **Review or retry.** Diff rules cap changes at three files and 50 added or removed lines, restrict edits to allowed paths, and check for protected files, binary changes, and likely secrets. The Reviewer assesses a passing candidate. A failed check can send the patch back to the Coder or the issue back to the Researcher for another hypothesis. Exhausted retries escalate with a reason. A user can cancel between steps.
-6. **Approve and export.** Inspect the diff, evidence, and review notes. After explicit approval, download the patch or request a pull request for a GitHub repository. The latter creates a fork, branches from the analyzed commit, commits the changes, and opens an upstream PR.
-
-The API groups these operations under `/api/repo` (overview and issues), `/api/chat` (Explain, messages, and trace events), and `/api/jobs` (Solve, status, event stream, cancellation, approval, patch, and pull request). A running backend exposes interactive endpoint documentation at `/docs`.
-
-## Practice repositories
-
-Each directory contains the original issue, implementation, and tests. The browser previews selected source and sample investigation data. The backend uses the directories themselves for local runs.
-
-| Repository and issue | Source and tests | What to investigate |
-| --- | --- | --- |
-| [py-calculator-bug](toy-repos/py-calculator-bug/ISSUE.md) | `calculator/`, `tests/` · Python, pytest | Even-length median picks the upper middle element. |
-| [py-date-parser-bug](toy-repos/py-date-parser-bug/ISSUE.md) | `date_parser/`, `tests/` · Python, pytest | Slash dates use month-first parsing despite the documented day-first format. |
-| [py-text-utils-bug](toy-repos/py-text-utils-bug/ISSUE.md) | `text_utils/`, `tests/` · Python, pytest | Repeated spaces, tabs, and newlines produce incorrect word counts. |
-| [mern-todo-api-bug](toy-repos/mern-todo-api-bug/ISSUE.md) | `src/routes/`, `src/store/`, `tests/` · Express, Jest, Supertest | An update with `done: false` leaves a completed todo marked done. Tests use an in-memory store. |
-| [mern-cart-total-bug](toy-repos/mern-cart-total-bug/ISSUE.md) | `src/cart/`, `src/components/`, `tests/` · React, JavaScript, Jest | A 10% discount deducts a flat 10 from a subtotal of 200, giving 230 after shipping instead of 220. |
-
-The picker also offers **vercel/next.js** and **fastapi/fastapi** as public GitHub examples with bundled preview data. The backend’s supported test profiles are Python with pytest and JavaScript with Jest, Vitest, or Mocha.
-
-## Connect the agent backend
-
-Install Python 3.11+, Git, and a running Docker engine with Linux container support. Keep the frontend running. From the repository root, copy [.env.example](.env.example) to `backend/.env`. Configure the following values there.
-
-| Setting | Purpose |
-| --- | --- |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini credentials and an optional model override. Choose a model available to your account. |
-| `SUPABASE_URL`, `SUPABASE_KEY` | Backend access to the project database. Run [tables.sql](backend/app/database/tables.sql) in the Supabase SQL editor to create the schema. |
-| `GITHUB_TOKEN` | Authenticated GitHub access. Opening a PR requires a token that can fork, commit, and open the PR. |
-| `FRONTEND_ORIGIN` | Exact origin printed by Vite, normally `http://localhost:5173`, for browser CORS. |
-
-In a second terminal, activate a Python virtual environment and run
-
-```sh
-cd backend
-python -m pip install -e ".[dev]"
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```bash
+git clone https://github.com/Abhinav-Pogula/PATCH---PILOT.git ~/patchpilot
+cd ~/patchpilot/backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -e ".[dev]"
+cp ../.env.example .env
+nano .env                 # fill in the keys; FRONTEND_ORIGIN = your Vercel URL
+chmod 600 .env
+pytest -q                 # expected: 153 passed, 4 skipped
 ```
 
-Open **API Endpoint → Config** in the explorer sidebar and set `http://127.0.0.1:8000`. The connection check calls `/health`. Open Chat Review and run Explain to exercise the database, model, and sandbox together. Backend credentials belong only in `backend/.env`.
+### 3. Run the backend as a service
 
-## Source map
+Create `/etc/systemd/system/patchpilot.service` (change `azureuser` to your VM user):
 
-| Location | What lives here |
-| --- | --- |
-| [frontend/](frontend/) | Five HTML entry points, Vite and Tailwind configuration, npm scripts, and lockfile. |
-| [frontend/src/](frontend/src/) | React bootstrap, page selection, URL navigation, API adapter, hero animation, and shared styles. |
-| [pages](frontend/src/pages/) · [components](frontend/src/components/) | Overview, workspace, review, and architecture screens. Shared components render the shell, chat thread, Markdown, module graph, and Solve controls. |
-| [data](frontend/src/data/) · [assets](frontend/src/assets/) · [public](frontend/public/) | Demo repository metadata and sample file contents, source artwork, and public icons. |
-| [backend/](backend/) · [app](backend/app/) · [api](backend/app/api/) | Python package and dependencies, FastAPI startup, settings, logging, and HTTP routes. |
-| [agents](backend/app/agents/) · [prompts](backend/app/agents/prompts/) · [graph](backend/app/graph/) | Researcher, chat, Tester, Coder, and Reviewer implementations and prompts. Graph state, routing, budgets, and traces. |
-| [tools](backend/app/tools/) · [languages](backend/app/languages/) | Code search, file reads, outlines, Git operations, edit application, and language-specific execution profiles. |
-| [sandbox](backend/app/sandbox/) · [images](backend/app/sandbox/images/) · [safety](backend/app/safety/) | Container execution and result parsing, Python and Node base images, reproduction checks, locks, patch construction, and diff rules. |
-| [jobs](backend/app/jobs/) · [database](backend/app/database/) · [github](backend/app/github/) | Background execution and live updates, SQL schema and persistence, repository metadata and PR creation. |
-| [backend/tests](backend/tests/) | Tests for API routes, graph transitions, verification, tools, jobs, persistence, and language support, with reusable fakes. |
-| [toy-repos](toy-repos/) · [docs/screenshots](docs/screenshots/) | Five runnable practice projects and the product tour images. |
+```ini
+[Unit]
+Description=PatchPilot backend
+After=network-online.target docker.service
+Requires=docker.service
 
-## Build, test, and deploy
+[Service]
+User=azureuser
+WorkingDirectory=/home/azureuser/patchpilot/backend
+ExecStart=/home/azureuser/patchpilot/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
 
-From the repository root, run the frontend checks and preview the production build.
-
-```sh
-npm --prefix frontend run lint
-npm --prefix frontend run build
-npm --prefix frontend run preview
+[Install]
+WantedBy=multi-user.target
 ```
 
-Publish the contents of `frontend/dist/` to a static host that serves all five HTML entry points. Keep relative asset paths intact. The agent API runs as a separate Python service and needs its own Docker engine and service configuration.
+Note the two dashes in `--host` and `--port`. With one dash, uvicorn refuses to start.
 
-With backend development dependencies installed, run `python -m pytest` from `backend/`. The practice projects also have their own test suites. Run `python -m pytest` inside a Python fixture or `npm ci` followed by `npm test` inside a JavaScript fixture.
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now patchpilot
+systemctl status patchpilot --no-pager
+curl http://127.0.0.1:8000/health        # {"status":"ok"}
+```
+
+### 4. HTTPS with Caddy
+
+The Vercel frontend uses HTTPS, so the backend needs HTTPS too. Give the VM a DNS name (on Azure: Public IP > Configuration > DNS name label), open ports 80 and 443, then put this in `/etc/caddy/Caddyfile`:
+
+```
+your-name.centralindia.cloudapp.azure.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+```bash
+sudo systemctl restart caddy
+curl https://your-name.centralindia.cloudapp.azure.com/health
+```
+
+### 5. Frontend on Vercel
+
+Import the repo on Vercel with these settings:
+
+| Setting | Value |
+|---|---|
+| Root Directory | repo root |
+| Install Command | `npm --prefix frontend ci` |
+| Build Command | `npm --prefix frontend run build` |
+| Output Directory | `frontend/dist` |
+| Node.js | 22 or newer |
+| Env variable | `VITE_API_BASE_URL=https://your-name...cloudapp.azure.com` |
+
+Then put the Vercel URL in `FRONTEND_ORIGIN` on the VM and run `sudo systemctl restart patchpilot`.
+
+### Everyday commands
+
+| Task | Command |
+|---|---|
+| Backend logs | `journalctl -u patchpilot -f` |
+| Update code | `cd ~/patchpilot && git pull && sudo systemctl restart patchpilot` |
+| Free disk | `docker image prune -af` (only when no job is running) |
+
+Restarting the backend kills a running Solve job. Start a new chat after a restart.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Service does not start | Run `journalctl -u patchpilot -n 50`. Check `--host` and `--port` have two dashes, and the paths match your user. |
+| `permission denied ... docker.sock` | `sudo usermod -aG docker $USER`, log in again, restart the service. |
+| `docker-credential-desktop` not found | See [Docker Desktop](#1-docker-desktop-windows). On Linux, delete `"credsStore"` from `~/.docker/config.json`. |
+| Frontend shows "Preview Mode" | `VITE_API_BASE_URL` is missing. Add it and rebuild or redeploy. |
+| CORS error in the browser | `FRONTEND_ORIGIN` must match the frontend URL exactly (`https://`, no trailing slash). Restart the backend. |
+| 429 or quota errors | The free Gemini tier has a small daily limit, and one Explain + Solve needs about 15 to 30 calls. Use another model or enable billing. |
+| 503 or very slow model calls | The model is overloaded. Switch `GEMINI_MODEL` to another model. |
+| Out of memory during install | Use a VM with at least 8 GB RAM. |
+| Caddy has no certificate | Ports 80 and 443 must be open and the DNS name must be set. |
+
+## Project layout
+
+| Folder | What is inside |
+|---|---|
+| `backend/app/api` | HTTP routes: `/api/repo`, `/api/chat`, `/api/jobs` |
+| `backend/app/agents` | Chat, Researcher, Tester, Coder, Reviewer, and their prompts |
+| `backend/app/graph` | The two LangGraph graphs, state, routers, limits |
+| `backend/app/tools` | Code search (FAISS + BM25), read file, outline, git, apply edit |
+| `backend/app/safety` | Repro check, lock, patch builder, diff rules |
+| `backend/app/sandbox` | Docker runner and sandbox images |
+| `backend/app/jobs`, `database`, `github` | Background jobs and live events, Supabase, GitHub API |
+| `backend/tests` | Unit tests with a fake model and a fake sandbox |
+| `frontend/` | React + Vite app |
+| `toy-repos/` | 5 small repos with one planted bug each (3 Python, 2 JavaScript) |
+
+Tech stack: Python, FastAPI, LangGraph + LangChain, Gemini, FAISS + BM25, tree-sitter, Docker, pytest, ruff, mypy, PyGithub, Pydantic, Supabase Postgres, SSE, React.
