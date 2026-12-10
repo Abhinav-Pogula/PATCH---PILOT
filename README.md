@@ -8,6 +8,14 @@ Paste a GitHub repo link, pick an issue, and PatchPilot explains the bug using t
 
 ## Quick start (run it locally with Docker)
 
+> **A request to the judges**
+>
+> We are students, and we could not host the backend online: cloud servers that can run Docker (like Azure) ask for payment, which we could not afford for this hackathon. So PatchPilot runs on your own computer with one command.
+>
+> To save you from creating Gemini, Supabase and GitHub accounts, we have shared ready-to-use keys here: **[PatchPilot keys (Google Drive)](https://drive.google.com/drive/folders/1xgB1Qu4hND4g9R8FmqvwnRLbABHVobad?usp=drive_link)**. Just paste them into `backend/.env` (step 3 below). Please use them only to test PatchPilot. These keys will be turned off after judging.
+>
+> Thank you for your time and patience.
+
 PatchPilot runs on your own computer. You need only **Docker Desktop** and a filled `backend/.env`. No Python or Node install.
 
 1. Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/). Wait for "Engine running".
