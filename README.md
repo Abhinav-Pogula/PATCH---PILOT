@@ -34,6 +34,28 @@ To stop: `Ctrl+C`, then `docker compose down`.
 
 Prefer to run without Docker Compose? See [Run it on your computer](#run-it-on-your-computer).
 
+### What to test with
+
+These two were solved by PatchPilot in one go, with no extra rule and no help. Use them first.
+
+| # | Repo | Issue | What is wrong | Our result |
+|---|---|---|---|---|
+| 1 | `py-calculator-bug` (built-in practice repo) | #1 | `median([1, 2, 3, 4])` returns `3.0`, should be `2.5` | Solved, 1 Coder run, 11 tests pass (9 before) |
+| 2 | [omarelshamy25x/shamy-taqsim](https://github.com/omarelshamy25x/shamy-taqsim) | [#1](https://github.com/omarelshamy25x/shamy-taqsim/issues/1) | `segment("فالبيت")` leaves the article `ال` stuck to the word | Solved, 1 Coder run, 37 tests pass (33 before) |
+
+How to test each one:
+
+1. Open http://localhost:5173.
+2. Pick the repo:
+   - For **#1**, type `py-calculator-bug` (or click it under **Quick Launch**).
+   - For **#2**, paste `https://github.com/omarelshamy25x/shamy-taqsim`.
+3. Open issue **#1** and go to **Chat Review**.
+4. Click **Run Explain Analysis**. Wait for the plan (a few minutes: it installs the repo and runs its tests once). Check that it points at the right file (`calculator/stats.py` for #1, `shamy_taqsim/_segments.py` for #2).
+5. Type **Solve it**. Do not add any rule. A run takes about 5 to 10 minutes.
+6. When it finishes, check: the new repro test passes, the full test suite has more passing tests than before and no new failures, and the diff is small. Then approve and download the patch.
+
+Note: #2 is a real open-source issue. If someone fixes it upstream before you test, the repro test cannot fail, so PatchPilot will correctly stop instead of patching. In that case use #1.
+
 ## Contents
 
 - [Results](#results)
@@ -53,7 +75,7 @@ These are real runs with Gemini and Docker. Nothing in this table is estimated.
 |---|---|---|---|
 | `toy-repos/py-calculator-bug` (even-length median is wrong) | Solved | 11 passed (9) | 1 Coder run, no new lint errors |
 | [shamy-taqsim #1](https://github.com/omarelshamy25x/shamy-taqsim/issues/1) | Solved | 37 passed (33) | 1 Coder run |
-| [shamy-arqam #2](https://github.com/omarelshamy25x/shamy-arqam/issues/2) | Solved | 302 passed (300) | Solved on the first try |
+| [shamy-arqam #2](https://github.com/omarelshamy25x/shamy-arqam/issues/2) | Solved | 302 passed (300) | Solved on the first try. Later fixed upstream by another contributor (PR #4, merged 2026-12-09), so it can no longer be re-tested. |
 | [shamy-tarqim #1](https://github.com/omarelshamy25x/shamy-tarqim/issues/1) | Solved after a user rule | 42 passed (41) | First run escalated (new ruff lint). Solved after the rule "use f-strings only". Known issue: the patch puts `}` in `OPENERS`, so it needs a human fix before going upstream. |
 | [shamy-arabic-nlp #426](https://github.com/omarelshamy25x/shamy-arabic-nlp/issues/426) | Escalated (correct) | – (615) | The issue asks `normalize()` to keep newlines, but the existing test `test_normalize_whitespace` expects them to become spaces. PatchPilot tried 9 patches, refused every one that broke a passing test, and escalated with the reason. |
 
@@ -187,8 +209,8 @@ Open http://localhost:5173. You can also set the backend address in the sidebar 
 
 ### 5. Try it
 
-1. Paste `https://github.com/omarelshamy25x/shamy-arqam`.
-2. Open **Chat Review** for issue **#2**.
+1. Paste `https://github.com/omarelshamy25x/shamy-taqsim`.
+2. Open **Chat Review** for issue **#1**.
 3. Click **Run Explain Analysis** and read the plan.
 4. Type **Solve it**. A run takes about 5 to 10 minutes.
 5. Review the diff and test results, approve, and download the patch.
